@@ -1,0 +1,10 @@
+node_modules/
+lib/
+*.tsbuildinfo
+hdf5_zarr_viewer_jupyterlab/labextension/
+hdf5_zarr_viewer_jupyterlab/_version.py
+.yarn/
+__pycache__/
+*.egg-info/
+dist/
+.DS_Store
