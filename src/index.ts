@@ -6,6 +6,7 @@ import { IFrame, MainAreaWidget } from '@jupyterlab/apputils';
 import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
 import { PageConfig, URLExt } from '@jupyterlab/coreutils';
 import { ServerConnection } from '@jupyterlab/services';
+import { ISettingRegistry } from '@jupyterlab/settingregistry';
 
 const COMMAND_ID = 'hdf5-zarr-viewer:open-in-volume-explorer';
 
@@ -79,8 +80,12 @@ const plugin: JupyterFrontEndPlugin<void> = {
   description:
     'Right-click a .zr.parquet sidecar to open it in a zarr viewer (served by hdf5-zarr-serve).',
   autoStart: true,
-  requires: [IFileBrowserFactory],
-  activate: (app: JupyterFrontEnd, factory: IFileBrowserFactory) => {
+  requires: [IFileBrowserFactory, ISettingRegistry],
+  activate: (
+    app: JupyterFrontEnd,
+    factory: IFileBrowserFactory,
+    _settings: ISettingRegistry
+  ) => {
     app.commands.addCommand(COMMAND_ID, {
       label: 'Volume Explorer',
       isVisible: () => {

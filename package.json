@@ -49,6 +49,7 @@
     "@jupyterlab/coreutils": "^6.0.0",
     "@jupyterlab/filebrowser": "^4.0.0",
     "@jupyterlab/services": "^7.0.0",
+    "@jupyterlab/settingregistry": "^4.0.0",
     "@lumino/disposable": "^2.0.0"
   },
   "devDependencies": {
