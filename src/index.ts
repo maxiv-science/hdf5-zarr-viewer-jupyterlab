@@ -2,6 +2,7 @@ import {
   JupyterFrontEnd,
   JupyterFrontEndPlugin
 } from '@jupyterlab/application';
+import { IFrame, MainAreaWidget } from '@jupyterlab/apputils';
 import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
 import { PageConfig, URLExt } from '@jupyterlab/coreutils';
 import { ServerConnection } from '@jupyterlab/services';
@@ -45,9 +46,15 @@ async function openOnServer(absPath: string): Promise<string> {
 }
 
 /**
- * Build the full viewer URL for a scan_url and open it in a new tab.
+ * Build the full viewer URL for a scan_url and open it as a JupyterLab tab
+ * (an IFrame in the main area — stays inside Lab, like the launcher does,
+ * rather than a separate browser window).
  */
-function openInViewer(scanUrl: string): void {
+function openInViewer(
+  app: JupyterFrontEnd,
+  scanUrl: string,
+  title: string
+): void {
   const baseUrl = PageConfig.getBaseUrl();
   // PageConfig.getBaseUrl() already returns an absolute URL (origin + prefix),
   // so URLExt.join yields a full URL — do NOT prepend window.location.origin
@@ -57,7 +64,14 @@ function openInViewer(scanUrl: string): void {
   const veUrl =
     URLExt.join(baseUrl, 'volume-explorer') +
     `/?src=${encodeURIComponent(zarrFull)}`;
-  window.open(veUrl, '_blank');
+
+  const iframe = new IFrame({ sandbox: ['allow-scripts', 'allow-same-origin'] });
+  iframe.url = veUrl;
+  const widget = new MainAreaWidget({ content: iframe });
+  widget.title.label = `Volume Explorer — ${title}`;
+  widget.title.closable = true;
+  app.shell.add(widget, 'main');
+  app.shell.activateById(widget.id);
 }
 
 const plugin: JupyterFrontEndPlugin<void> = {
@@ -68,7 +82,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
   requires: [IFileBrowserFactory],
   activate: (app: JupyterFrontEnd, factory: IFileBrowserFactory) => {
     app.commands.addCommand(COMMAND_ID, {
-      label: 'Open in Volume Explorer',
+      label: 'Volume Explorer',
       isVisible: () => {
         const item = factory.tracker.currentWidget?.selectedItems().next();
         const file = item && !item.done ? item.value : undefined;
@@ -86,7 +100,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         }
         try {
           const scanUrl = await openOnServer(absolutePath(file.path));
-          openInViewer(scanUrl);
+          openInViewer(app, scanUrl, file.name);
         } catch (err) {
           console.error('[hdf5-zarr-viewer] Open in Volume Explorer failed:', err);
           window.alert(`Open in Volume Explorer failed:\n${err}`);
@@ -94,12 +108,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
       }
     });
 
-    // Add to the file-browser right-click menu, only for matching files.
-    app.contextMenu.addItem({
-      command: COMMAND_ID,
-      selector: '.jp-DirListing-item[data-isdir="false"]',
-      rank: 3
-    });
+    // The context-menu placement (into the existing "Open With" submenu) is declared in 
+    // schema/plugin.json (jupyter.lab.menus.context), which JupyterLab merges into the shared menus
   }
 };
 
