@@ -8,20 +8,15 @@ import { PageConfig, URLExt } from '@jupyterlab/coreutils';
 import { ServerConnection } from '@jupyterlab/services';
 import { LabIcon } from '@jupyterlab/ui-components';
 
+import volumeIconSvgstr from '../style/icons/volume-explorer.svg';
+
 const COMMAND_ID = 'hdf5-zarr-viewer:open-in-volume-explorer';
 const GENERATE_COMMAND_ID = 'hdf5-zarr-viewer:generate-sidecar';
 
-/** Menu Icon */
+/** Menu icon (style/icons/volume-explorer.svg). */
 const volumeIcon = new LabIcon({
   name: 'hdf5-zarr-viewer:volume',
-  svgstr: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-    <g class="jp-icon3" fill="none" stroke="#616161" stroke-width="1.2"
-       stroke-linejoin="round">
-      <path d="M8 1.5 14 5v6l-6 3.5L2 11V5z"/>
-      <path d="M8 1.5V8m0 0L2 5m6 3 6-3"/>
-      <path d="M8 8v6.5"/>
-    </g>
-  </svg>`
+  svgstr: volumeIconSvgstr
 });
 
 /** Matches the sidecar files we offer to open. */
