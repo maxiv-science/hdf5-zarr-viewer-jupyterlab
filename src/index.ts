@@ -6,9 +6,23 @@ import { IFrame, MainAreaWidget, Notification } from '@jupyterlab/apputils';
 import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
 import { PageConfig, URLExt } from '@jupyterlab/coreutils';
 import { ServerConnection } from '@jupyterlab/services';
+import { LabIcon } from '@jupyterlab/ui-components';
 
 const COMMAND_ID = 'hdf5-zarr-viewer:open-in-volume-explorer';
 const GENERATE_COMMAND_ID = 'hdf5-zarr-viewer:generate-sidecar';
+
+/** Menu Icon */
+const volumeIcon = new LabIcon({
+  name: 'hdf5-zarr-viewer:volume',
+  svgstr: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+    <g class="jp-icon3" fill="none" stroke="#616161" stroke-width="1.2"
+       stroke-linejoin="round">
+      <path d="M8 1.5 14 5v6l-6 3.5L2 11V5z"/>
+      <path d="M8 1.5V8m0 0L2 5m6 3 6-3"/>
+      <path d="M8 8v6.5"/>
+    </g>
+  </svg>`
+});
 
 /** Matches the sidecar files we offer to open. */
 function isSidecar(name: string): boolean {
@@ -39,8 +53,29 @@ function absolutePath(relPath: string): string {
 }
 
 /**
+ * Extract a readable message from an error response
+ */
+async function errorDetail(resp: Response): Promise<string> {
+  const text = await resp.text();
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed.detail === 'string') {
+      return parsed.detail;
+    }
+  } catch {
+    // not JSON — fall through
+  }
+  return text
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300);
+}
+
+/**
  * Ask the zarr server (hdf5-zarr-serve, proxied at <base>/zarr/) to register a
- * sidecar by path. Returns the scan_url it assigns (already token-prefixed).
+ * data source by path — a .zr.parquet sidecar, or an .h5 file served directly
+ * (lazy mode, no sidecar). Returns the scan_url it assigns (token-prefixed).
  */
 async function openOnServer(absPath: string): Promise<string> {
   const baseUrl = PageConfig.getBaseUrl(); // e.g. /user/<name>/  (or / locally)
@@ -52,8 +87,7 @@ async function openOnServer(absPath: string): Promise<string> {
     settings
   );
   if (!resp.ok) {
-    const text = await resp.text();
-    throw new Error(`zarr /open failed (${resp.status}): ${text}`);
+    throw new Error(`zarr /open failed (${resp.status}): ${await errorDetail(resp)}`);
   }
   const data = await resp.json();
   return data.scan_url as string; // e.g. /<token>/<handle>/data.ome.zarr
@@ -76,8 +110,7 @@ async function generateOnServer(
     settings
   );
   if (!resp.ok) {
-    const text = await resp.text();
-    throw new Error(`zarr /sidecar failed (${resp.status}): ${text}`);
+    throw new Error(`zarr /sidecar failed (${resp.status}): ${await errorDetail(resp)}`);
   }
   return (await resp.json()) as { sidecar: string; created: boolean };
 }
@@ -120,6 +153,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
   activate: (app: JupyterFrontEnd, factory: IFileBrowserFactory) => {
     app.commands.addCommand(COMMAND_ID, {
       label: 'Volume Explorer',
+      icon: volumeIcon,
       isVisible: () => {
         const item = factory.tracker.currentWidget?.selectedItems().next();
         const file = item && !item.done ? item.value : undefined;
@@ -147,6 +181,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     app.commands.addCommand(GENERATE_COMMAND_ID, {
       label: 'Generate OME-Zarr Sidecar',
+      icon: volumeIcon,
       isVisible: () => {
         const item = factory.tracker.currentWidget?.selectedItems().next();
         const file = item && !item.done ? item.value : undefined;
@@ -189,18 +224,11 @@ const plugin: JupyterFrontEndPlugin<void> = {
       }
     });
 
-    // Add to the file-browser right-click menu; each command's isVisible gates
-    // it to its file type (*.zr.parquet to open, *_recon.h5 to generate).
-    app.contextMenu.addItem({
-      command: COMMAND_ID,
-      selector: '.jp-DirListing-item[data-isdir="false"]',
-      rank: 3
-    });
-    app.contextMenu.addItem({
-      command: GENERATE_COMMAND_ID,
-      selector: '.jp-DirListing-item[data-isdir="false"]',
-      rank: 3.1
-    });
+    // Add to the file-browser right-click menu as an own section at the top: 
+    const selector = '.jp-DirListing-item[data-isdir="false"]';
+    app.contextMenu.addItem({ command: COMMAND_ID, selector, rank: 0.1 });
+    app.contextMenu.addItem({ command: GENERATE_COMMAND_ID, selector, rank: 0.2 });
+    app.contextMenu.addItem({ type: 'separator', selector, rank: 0.3 });
   }
 };
 
