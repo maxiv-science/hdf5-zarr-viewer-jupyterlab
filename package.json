@@ -1,6 +1,6 @@
 {
   "name": "hdf5-zarr-viewer-jupyterlab",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Right-click a .zr.parquet sidecar in JupyterLab to open it in a zarr viewer (volume-explorer), served by hdf5-zarr-serve.",
   "keywords": [
     "jupyter",
