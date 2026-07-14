@@ -14,6 +14,7 @@ import neuroglancerIconSvgstr from '../style/icons/neuroglancer.svg';
 
 const COMMAND_ID = 'hdf5-zarr-viewer:open-in-volume-explorer';
 const NEUROGLANCER_COMMAND_ID = 'hdf5-zarr-viewer:open-in-neuroglancer';
+const ITK_VTK_COMMAND_ID = 'hdf5-zarr-viewer:open-in-itk-vtk-viewer';
 const GENERATE_COMMAND_ID = 'hdf5-zarr-viewer:generate-sidecar';
 
 /** Menu icon (style/icons/volume-explorer.svg). */
@@ -155,6 +156,31 @@ function openInViewer(
 }
 
 /**
+ * Open a scan_url in ITK/VTK Viewer (served at <base>/itk-vtk-viewer/) as a
+ * JupyterLab tab. The app loads remote OME-Zarr via its ?image=<url> query
+ * parameter (same-origin, so Hub auth cookies flow with the chunk fetches).
+ */
+function openInItkVtkViewer(
+  app: JupyterFrontEnd,
+  scanUrl: string,
+  title: string
+): void {
+  const baseUrl = PageConfig.getBaseUrl();
+  const zarrFull = URLExt.join(baseUrl, 'zarr', scanUrl);
+  const itkUrl =
+    URLExt.join(baseUrl, 'itk-vtk-viewer') +
+    `/?image=${encodeURIComponent(zarrFull)}`;
+
+  const iframe = new IFrame({ sandbox: ['allow-scripts', 'allow-same-origin'] });
+  iframe.url = itkUrl;
+  const widget = new MainAreaWidget({ content: iframe });
+  widget.title.label = `ITK/VTK Viewer — ${title}`;
+  widget.title.closable = true;
+  app.shell.add(widget, 'main');
+  app.shell.activateById(widget.id);
+}
+
+/**
  * Open a scan_url in neuroglancer (served at <base>/neuroglancer/) as a
  * JupyterLab tab. Neuroglancer is a pure static client: its state lives
  * in the #! URL fragment, so we pre-build one image layer whose source is the
@@ -254,6 +280,33 @@ const plugin: JupyterFrontEndPlugin<void> = {
       }
     });
 
+    app.commands.addCommand(ITK_VTK_COMMAND_ID, {
+      label: 'ITK/VTK Viewer',
+      isVisible: () => {
+        const item = factory.tracker.currentWidget?.selectedItems().next();
+        const file = item && !item.done ? item.value : undefined;
+        return !!file && file.type === 'file' && isViewable(file.name);
+      },
+      execute: async () => {
+        const widget = factory.tracker.currentWidget;
+        if (!widget) {
+          return;
+        }
+        const item = widget.selectedItems().next();
+        const file = item && !item.done ? item.value : undefined;
+        if (!file || !isViewable(file.name)) {
+          return;
+        }
+        try {
+          const scanUrl = await openOnServer(absolutePath(file.path));
+          openInItkVtkViewer(app, scanUrl, file.name);
+        } catch (err) {
+          console.error('[hdf5-zarr-viewer] Open in ITK/VTK Viewer failed:', err);
+          window.alert(`Open in ITK/VTK Viewer failed:\n${err}`);
+        }
+      }
+    });
+
     app.commands.addCommand(GENERATE_COMMAND_ID, {
       label: 'Generate OME-Zarr Sidecar',
       icon: hdf5ZarrIcon,
@@ -303,6 +356,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
     const selector = '.jp-DirListing-item[data-isdir="false"]';
     app.contextMenu.addItem({ command: COMMAND_ID, selector, rank: 0.1 });
     app.contextMenu.addItem({ command: NEUROGLANCER_COMMAND_ID, selector, rank: 0.15 });
+    app.contextMenu.addItem({ command: ITK_VTK_COMMAND_ID, selector, rank: 0.17 });
     app.contextMenu.addItem({ command: GENERATE_COMMAND_ID, selector, rank: 0.2 });
     app.contextMenu.addItem({ type: 'separator', selector, rank: 0.3 });
   }
