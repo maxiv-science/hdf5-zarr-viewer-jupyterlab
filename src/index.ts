@@ -156,28 +156,15 @@ function openInViewer(
 }
 
 /**
- * Open a scan_url in ITK/VTK Viewer (served at <base>/itk-vtk-viewer/) as a
- * JupyterLab tab. The app loads remote OME-Zarr via its ?image=<url> query
- * parameter (same-origin, so Hub auth cookies flow with the chunk fetches).
+ * Open a scan_url in ITK/VTK Viewer (served at <base>/itk-vtk-viewer/) in new browser tab
  */
-function openInItkVtkViewer(
-  app: JupyterFrontEnd,
-  scanUrl: string,
-  title: string
-): void {
+function openInItkVtkViewer(scanUrl: string): void {
   const baseUrl = PageConfig.getBaseUrl();
   const zarrFull = URLExt.join(baseUrl, 'zarr', scanUrl);
   const itkUrl =
     URLExt.join(baseUrl, 'itk-vtk-viewer') +
     `/?image=${encodeURIComponent(zarrFull)}`;
-
-  const iframe = new IFrame({ sandbox: ['allow-scripts', 'allow-same-origin'] });
-  iframe.url = itkUrl;
-  const widget = new MainAreaWidget({ content: iframe });
-  widget.title.label = `ITK/VTK Viewer — ${title}`;
-  widget.title.closable = true;
-  app.shell.add(widget, 'main');
-  app.shell.activateById(widget.id);
+  window.open(itkUrl, '_blank', 'noopener');
 }
 
 /**
@@ -299,7 +286,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
         }
         try {
           const scanUrl = await openOnServer(absolutePath(file.path));
-          openInItkVtkViewer(app, scanUrl, file.name);
+          openInItkVtkViewer(scanUrl);
         } catch (err) {
           console.error('[hdf5-zarr-viewer] Open in ITK/VTK Viewer failed:', err);
           window.alert(`Open in ITK/VTK Viewer failed:\n${err}`);
