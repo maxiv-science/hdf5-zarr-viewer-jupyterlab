@@ -9,14 +9,22 @@ import { ServerConnection } from '@jupyterlab/services';
 import { LabIcon } from '@jupyterlab/ui-components';
 
 import volumeIconSvgstr from '../style/icons/volume-explorer.svg';
+import neuroglancerIconSvgstr from '../style/icons/neuroglancer.svg';
 
 const COMMAND_ID = 'hdf5-zarr-viewer:open-in-volume-explorer';
+const NEUROGLANCER_COMMAND_ID = 'hdf5-zarr-viewer:open-in-neuroglancer';
 const GENERATE_COMMAND_ID = 'hdf5-zarr-viewer:generate-sidecar';
 
 /** Menu icon (style/icons/volume-explorer.svg). */
 const volumeIcon = new LabIcon({
   name: 'hdf5-zarr-viewer:volume',
   svgstr: volumeIconSvgstr
+});
+
+/** Menu icon (style/icons/neuroglancer.svg). */
+const neuroglancerIcon = new LabIcon({
+  name: 'hdf5-zarr-viewer:neuroglancer',
+  svgstr: neuroglancerIconSvgstr
 });
 
 /** Matches the sidecar files we offer to open. */
@@ -139,6 +147,43 @@ function openInViewer(
   app.shell.activateById(widget.id);
 }
 
+/**
+ * Open a scan_url in neuroglancer (served at <base>/neuroglancer/) as a
+ * JupyterLab tab. Neuroglancer is a pure static client: its state lives
+ * in the #! URL fragment, so we pre-build one image layer whose source is the
+ * session's zarr URL (same-origin — auth cookies flow with the chunk fetches).
+ * OME-NGFF multiscales metadata gives it axes, units and per-level scales.
+ */
+function openInNeuroglancer(
+  app: JupyterFrontEnd,
+  scanUrl: string,
+  title: string
+): void {
+  const baseUrl = PageConfig.getBaseUrl();
+  const zarrFull = URLExt.join(baseUrl, 'zarr', scanUrl);
+  const state = {
+    layers: [
+      {
+        type: 'image',
+        source: `zarr://${zarrFull}`,
+        name: title
+      }
+    ],
+    layout: '4panel'
+  };
+  const ngUrl =
+    URLExt.join(baseUrl, 'neuroglancer') +
+    `/#!${encodeURIComponent(JSON.stringify(state))}`;
+
+  const iframe = new IFrame({ sandbox: ['allow-scripts', 'allow-same-origin'] });
+  iframe.url = ngUrl;
+  const widget = new MainAreaWidget({ content: iframe });
+  widget.title.label = `Neuroglancer — ${title}`;
+  widget.title.closable = true;
+  app.shell.add(widget, 'main');
+  app.shell.activateById(widget.id);
+}
+
 const plugin: JupyterFrontEndPlugin<void> = {
   id: 'hdf5-zarr-viewer-jupyterlab:plugin',
   description:
@@ -170,6 +215,34 @@ const plugin: JupyterFrontEndPlugin<void> = {
         } catch (err) {
           console.error('[hdf5-zarr-viewer] Open in Volume Explorer failed:', err);
           window.alert(`Open in Volume Explorer failed:\n${err}`);
+        }
+      }
+    });
+
+    app.commands.addCommand(NEUROGLANCER_COMMAND_ID, {
+      label: 'Neuroglancer',
+      icon: neuroglancerIcon,
+      isVisible: () => {
+        const item = factory.tracker.currentWidget?.selectedItems().next();
+        const file = item && !item.done ? item.value : undefined;
+        return !!file && file.type === 'file' && isViewable(file.name);
+      },
+      execute: async () => {
+        const widget = factory.tracker.currentWidget;
+        if (!widget) {
+          return;
+        }
+        const item = widget.selectedItems().next();
+        const file = item && !item.done ? item.value : undefined;
+        if (!file || !isViewable(file.name)) {
+          return;
+        }
+        try {
+          const scanUrl = await openOnServer(absolutePath(file.path));
+          openInNeuroglancer(app, scanUrl, file.name);
+        } catch (err) {
+          console.error('[hdf5-zarr-viewer] Open in Neuroglancer failed:', err);
+          window.alert(`Open in Neuroglancer failed:\n${err}`);
         }
       }
     });
@@ -219,9 +292,10 @@ const plugin: JupyterFrontEndPlugin<void> = {
       }
     });
 
-    // Add to the file-browser right-click menu as an own section at the top: 
+    // Add to the file-browser right-click menu as an own section at the top:
     const selector = '.jp-DirListing-item[data-isdir="false"]';
     app.contextMenu.addItem({ command: COMMAND_ID, selector, rank: 0.1 });
+    app.contextMenu.addItem({ command: NEUROGLANCER_COMMAND_ID, selector, rank: 0.15 });
     app.contextMenu.addItem({ command: GENERATE_COMMAND_ID, selector, rank: 0.2 });
     app.contextMenu.addItem({ type: 'separator', selector, rank: 0.3 });
   }
