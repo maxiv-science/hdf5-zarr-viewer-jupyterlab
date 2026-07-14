@@ -8,12 +8,19 @@ import { PageConfig, URLExt } from '@jupyterlab/coreutils';
 import { ServerConnection } from '@jupyterlab/services';
 import { LabIcon } from '@jupyterlab/ui-components';
 
+import hdf5ZarrSvgstr from '../style/icons/volume-explorer.svg';
 import volumeIconSvgstr from '../style/icons/volume-explorer.svg';
 import neuroglancerIconSvgstr from '../style/icons/neuroglancer.svg';
 
 const COMMAND_ID = 'hdf5-zarr-viewer:open-in-volume-explorer';
 const NEUROGLANCER_COMMAND_ID = 'hdf5-zarr-viewer:open-in-neuroglancer';
 const GENERATE_COMMAND_ID = 'hdf5-zarr-viewer:generate-sidecar';
+
+/** Menu icon (style/icons/volume-explorer.svg). */
+const hdf5ZarrIcon = new LabIcon({
+  name: 'hdf5-zarr-viewer:sidecar',
+  svgstr: hdf5ZarrSvgstr
+});
 
 /** Menu icon (style/icons/volume-explorer.svg). */
 const volumeIcon = new LabIcon({
@@ -249,7 +256,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     app.commands.addCommand(GENERATE_COMMAND_ID, {
       label: 'Generate OME-Zarr Sidecar',
-      icon: volumeIcon,
+      icon: hdf5ZarrIcon,
       isVisible: () => {
         const item = factory.tracker.currentWidget?.selectedItems().next();
         const file = item && !item.done ? item.value : undefined;
