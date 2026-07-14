@@ -198,7 +198,7 @@ function openInNeuroglancer(
     layers: [
       {
         type: 'image',
-        source: `zarr://${zarrFull}`,
+        source: `zarr2://${zarrFull}`,
         name: title
       }
     ],
