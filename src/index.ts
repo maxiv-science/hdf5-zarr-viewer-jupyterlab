@@ -2,26 +2,18 @@ import {
   JupyterFrontEnd,
   JupyterFrontEndPlugin
 } from '@jupyterlab/application';
-import { IFrame, MainAreaWidget, Notification } from '@jupyterlab/apputils';
+import { IFrame, MainAreaWidget } from '@jupyterlab/apputils';
 import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
 import { PageConfig, URLExt } from '@jupyterlab/coreutils';
 import { ServerConnection } from '@jupyterlab/services';
 import { LabIcon } from '@jupyterlab/ui-components';
 
-import hdf5ZarrSvgstr from '../style/icons/volume-explorer.svg';
 import volumeIconSvgstr from '../style/icons/volume-explorer.svg';
 import neuroglancerIconSvgstr from '../style/icons/neuroglancer.svg';
 
 const COMMAND_ID = 'hdf5-zarr-viewer:open-in-volume-explorer';
 const NEUROGLANCER_COMMAND_ID = 'hdf5-zarr-viewer:open-in-neuroglancer';
 const ITK_VTK_COMMAND_ID = 'hdf5-zarr-viewer:open-in-itk-vtk-viewer';
-const GENERATE_COMMAND_ID = 'hdf5-zarr-viewer:generate-sidecar';
-
-/** Menu icon (style/icons/volume-explorer.svg). */
-const hdf5ZarrIcon = new LabIcon({
-  name: 'hdf5-zarr-viewer:sidecar',
-  svgstr: hdf5ZarrSvgstr
-});
 
 /** Menu icon (style/icons/volume-explorer.svg). */
 const volumeIcon = new LabIcon({
@@ -35,22 +27,10 @@ const neuroglancerIcon = new LabIcon({
   svgstr: neuroglancerIconSvgstr
 });
 
-/** Matches the sidecar files we offer to open. */
-function isSidecar(name: string): boolean {
-  return name.endsWith('.zr.parquet');
-}
-
-/** Matches recon master files we offer to generate a sidecar for,
- *  e.g. scan-0035_dxchange_recon.h5. */
-function isReconMaster(name: string): boolean {
-  return name.endsWith('_recon.h5');
-}
-
-/** Files the viewer can open directly: sidecars, or recon masters served
- *  lazily by hdf5-zarr-serve (no sidecar needed — chunk offsets are resolved
- *  on demand from the HDF5 chunk index). */
+/** Matches recon master files served lazily by hdf5-zarr-serve (chunk
+ *  offsets are resolved on demand from the HDF5 chunk index). */
 function isViewable(name: string): boolean {
-  return isSidecar(name) || isReconMaster(name);
+  return name.endsWith('_recon.h5');
 }
 
 /**
@@ -85,8 +65,8 @@ async function errorDetail(resp: Response): Promise<string> {
 
 /**
  * Ask the zarr server (hdf5-zarr-serve, proxied at <base>/zarr/) to register a
- * data source by path — a .zr.parquet sidecar, or an .h5 file served directly
- * (lazy mode, no sidecar). Returns the scan_url it assigns (token-prefixed).
+ * data source by path (an .h5 recon file — chunk offsets are resolved on
+ * demand server-side). Returns the scan_url it assigns (token-prefixed).
  */
 async function openOnServer(absPath: string): Promise<string> {
   const baseUrl = PageConfig.getBaseUrl(); // e.g. /user/<name>/  (or / locally)
@@ -102,28 +82,6 @@ async function openOnServer(absPath: string): Promise<string> {
   }
   const data = await resp.json();
   return data.scan_url as string; // e.g. /<token>/<handle>/data.ome.zarr
-}
-
-/**
- * Ask the zarr server to generate a .zr.parquet sidecar next to a recon
- * master .h5 file. Returns the sidecar's absolute path and whether it was
- * newly created (false = already existed).
- */
-async function generateOnServer(
-  absPath: string
-): Promise<{ sidecar: string; created: boolean }> {
-  const baseUrl = PageConfig.getBaseUrl();
-  const url = URLExt.join(baseUrl, 'zarr', 'sidecar');
-  const settings = ServerConnection.makeSettings();
-  const resp = await ServerConnection.makeRequest(
-    url,
-    { method: 'POST', body: JSON.stringify({ path: absPath }) },
-    settings
-  );
-  if (!resp.ok) {
-    throw new Error(`zarr /sidecar failed (${resp.status}): ${await errorDetail(resp)}`);
-  }
-  return (await resp.json()) as { sidecar: string; created: boolean };
 }
 
 /**
@@ -207,7 +165,7 @@ function openInNeuroglancer(
 const plugin: JupyterFrontEndPlugin<void> = {
   id: 'hdf5-zarr-viewer-jupyterlab:plugin',
   description:
-    'Right-click a .zr.parquet sidecar or a *_recon.h5 master to open it in a zarr viewer (served by hdf5-zarr-serve).',
+    'Right-click a *_recon.h5 reconstruction to open it in a zarr viewer (served by hdf5-zarr-serve).',
   autoStart: true,
   requires: [IFileBrowserFactory],
   activate: (app: JupyterFrontEnd, factory: IFileBrowserFactory) => {
@@ -294,57 +252,11 @@ const plugin: JupyterFrontEndPlugin<void> = {
       }
     });
 
-    app.commands.addCommand(GENERATE_COMMAND_ID, {
-      label: 'Generate OME-Zarr Sidecar',
-      icon: hdf5ZarrIcon,
-      isVisible: () => {
-        const item = factory.tracker.currentWidget?.selectedItems().next();
-        const file = item && !item.done ? item.value : undefined;
-        return !!file && file.type === 'file' && isReconMaster(file.name);
-      },
-      execute: async () => {
-        const widget = factory.tracker.currentWidget;
-        if (!widget) {
-          return;
-        }
-        const item = widget.selectedItems().next();
-        const file = item && !item.done ? item.value : undefined;
-        if (!file || !isReconMaster(file.name)) {
-          return;
-        }
-        const work = generateOnServer(absolutePath(file.path)).then(
-          async result => {
-            await widget.model.refresh(); // reveal the new .zr.parquet
-            return result;
-          }
-        );
-        Notification.promise(work, {
-          pending: {
-            message: `Generating OME-Zarr sidecar for ${file.name}…`,
-            options: { autoClose: false }
-          },
-          success: {
-            message: result => {
-              const r = result as { sidecar: string; created: boolean };
-              const name = r.sidecar.split('/').pop();
-              return r.created
-                ? `Sidecar written: ${name}`
-                : `Sidecar already exists: ${name}`;
-            }
-          },
-          error: {
-            message: reason => `Sidecar generation failed: ${reason}`
-          }
-        });
-      }
-    });
-
     // Add to the file-browser right-click menu as an own section at the top:
     const selector = '.jp-DirListing-item[data-isdir="false"]';
     app.contextMenu.addItem({ command: COMMAND_ID, selector, rank: 0.1 });
     app.contextMenu.addItem({ command: NEUROGLANCER_COMMAND_ID, selector, rank: 0.15 });
     app.contextMenu.addItem({ command: ITK_VTK_COMMAND_ID, selector, rank: 0.17 });
-    app.contextMenu.addItem({ command: GENERATE_COMMAND_ID, selector, rank: 0.2 });
     app.contextMenu.addItem({ type: 'separator', selector, rank: 0.3 });
   }
 };
