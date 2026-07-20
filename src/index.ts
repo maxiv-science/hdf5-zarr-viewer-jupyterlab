@@ -2,7 +2,7 @@ import {
   JupyterFrontEnd,
   JupyterFrontEndPlugin
 } from '@jupyterlab/application';
-import { IFrame, MainAreaWidget } from '@jupyterlab/apputils';
+import { IFrame, MainAreaWidget, Notification } from '@jupyterlab/apputils';
 import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
 import { PageConfig, URLExt } from '@jupyterlab/coreutils';
 import { ServerConnection } from '@jupyterlab/services';
@@ -81,6 +81,10 @@ async function openOnServer(absPath: string): Promise<string> {
     throw new Error(`zarr /open failed (${resp.status}): ${await errorDetail(resp)}`);
   }
   const data = await resp.json();
+  // Non-fatal issues (skipped pyramid levels, placeholder pixel size, ...)
+  for (const w of (data.warnings as string[]) ?? []) {
+    Notification.warning(w, { autoClose: 10000 });
+  }
   return data.scan_url as string; // e.g. /<token>/<handle>/data.ome.zarr
 }
 
