@@ -88,7 +88,9 @@ function openManager(app: JupyterFrontEnd, handle: string, title: string): void 
   const baseUrl = PageConfig.getBaseUrl();
   const managerUrl = URLExt.join(baseUrl, 'zarr') + `/status#${handle}`;
 
-  const iframe = new IFrame({ sandbox: ['allow-scripts', 'allow-same-origin'] });
+  const iframe = new IFrame({
+    sandbox: ['allow-scripts', 'allow-same-origin', 'allow-popups']
+  });
   iframe.url = managerUrl;
   const widget = new MainAreaWidget({ content: iframe });
   widget.title.label = `HDF5-Zarr — ${title}`;
