@@ -8,23 +8,14 @@ import { PageConfig, URLExt } from '@jupyterlab/coreutils';
 import { ServerConnection } from '@jupyterlab/services';
 import { LabIcon } from '@jupyterlab/ui-components';
 
-import volumeIconSvgstr from '../style/icons/volume-explorer.svg';
-import neuroglancerIconSvgstr from '../style/icons/neuroglancer.svg';
+import hdf5ZarrIconSvgstr from '../style/icons/hdf5-zarr.svg';
 
-const COMMAND_ID = 'hdf5-zarr-viewer:open-in-volume-explorer';
-const NEUROGLANCER_COMMAND_ID = 'hdf5-zarr-viewer:open-in-neuroglancer';
-const ITK_VTK_COMMAND_ID = 'hdf5-zarr-viewer:open-in-itk-vtk-viewer';
+const COMMAND_ID = 'hdf5-zarr-viewer:open-manager';
 
-/** Menu icon (style/icons/volume-explorer.svg). */
-const volumeIcon = new LabIcon({
-  name: 'hdf5-zarr-viewer:volume',
-  svgstr: volumeIconSvgstr
-});
-
-/** Menu icon (style/icons/neuroglancer.svg). */
-const neuroglancerIcon = new LabIcon({
-  name: 'hdf5-zarr-viewer:neuroglancer',
-  svgstr: neuroglancerIconSvgstr
+/** Right-click menu icon (style/icons/hdf5-zarr.svg). */
+const hdf5ZarrIcon = new LabIcon({
+  name: 'hdf5-zarr-viewer:hdf5-zarr',
+  svgstr: hdf5ZarrIconSvgstr
 });
 
 /** Matches recon master files served lazily by hdf5-zarr-serve (chunk
@@ -43,9 +34,7 @@ function absolutePath(relPath: string): string {
   return root ? `${root}/${relPath}` : relPath;
 }
 
-/**
- * Extract a readable message from an error response
- */
+/** Extract a readable message from an error response. */
 async function errorDetail(resp: Response): Promise<string> {
   const text = await resp.text();
   try {
@@ -64,9 +53,10 @@ async function errorDetail(resp: Response): Promise<string> {
 }
 
 /**
- * Ask the zarr server (hdf5-zarr-serve, proxied at <base>/zarr/) to register a
- * data source by path (an .h5 recon file — chunk offsets are resolved on
- * demand server-side). Returns the scan_url it assigns (token-prefixed).
+ * Register an HDF5 file with hdf5-zarr-serve (proxied at <base>/zarr/) by
+ * absolute path. Returns the handle, which the status page uses to focus the
+ * corresponding card. All the viewer / settings / stop UI lives on that page
+ * (served by hdf5-zarr-serve itself), so this extension is a thin launcher.
  */
 async function openOnServer(absPath: string): Promise<string> {
   const baseUrl = PageConfig.getBaseUrl(); // e.g. /user/<name>/  (or / locally)
@@ -85,83 +75,25 @@ async function openOnServer(absPath: string): Promise<string> {
   for (const w of (data.warnings as string[]) ?? []) {
     Notification.warning(w, { autoClose: 10000 });
   }
-  return data.scan_url as string; // e.g. /<token>/<handle>/data.ome.zarr
+  return data.handle as string;
 }
 
 /**
- * Build the full viewer URL for a scan_url and open it as a JupyterLab tab
- * (an IFrame in the main area — stays inside Lab, like the launcher does,
- * rather than a separate browser window).
+ * Open the hdf5-zarr-serve management page (served at <base>/zarr/) as a
+ * JupyterLab tab, focused on `handle`'s card via the URL fragment. From there
+ * the user picks a viewer, adjusts settings (pixel size, data path, chunk
+ * aggregation), or stops serving — all handled by the server page, not here.
  */
-function openInViewer(
-  app: JupyterFrontEnd,
-  scanUrl: string,
-  title: string
-): void {
+function openManager(app: JupyterFrontEnd, handle: string, title: string): void {
   const baseUrl = PageConfig.getBaseUrl();
-  // PageConfig.getBaseUrl() already returns an absolute URL (origin + prefix),
-  // so URLExt.join yields a full URL — do NOT prepend window.location.origin
-  // (that double-prefixes, e.g. http://host http://host/zarr/...).
-  const zarrFull = URLExt.join(baseUrl, 'zarr', scanUrl);
-  // volume-explorer is served at <base>/volume-explorer/ ; pass the zarr URL as ?src.
-  const veUrl =
-    URLExt.join(baseUrl, 'volume-explorer') +
-    `/?src=${encodeURIComponent(zarrFull)}`;
+  const managerUrl = URLExt.join(baseUrl, 'zarr') + `/status#${handle}`;
 
   const iframe = new IFrame({ sandbox: ['allow-scripts', 'allow-same-origin'] });
-  iframe.url = veUrl;
+  iframe.url = managerUrl;
   const widget = new MainAreaWidget({ content: iframe });
-  widget.title.label = `Volume Explorer — ${title}`;
+  widget.title.label = `HDF5-Zarr — ${title}`;
   widget.title.closable = true;
-  app.shell.add(widget, 'main');
-  app.shell.activateById(widget.id);
-}
-
-/**
- * Open a scan_url in ITK/VTK Viewer (served at <base>/itk-vtk-viewer/) in new browser tab
- */
-function openInItkVtkViewer(scanUrl: string): void {
-  const baseUrl = PageConfig.getBaseUrl();
-  const zarrFull = URLExt.join(baseUrl, 'zarr', scanUrl);
-  const itkUrl =
-    URLExt.join(baseUrl, 'itk-vtk-viewer') +
-    `/?image=${encodeURIComponent(zarrFull)}`;
-  window.open(itkUrl, '_blank', 'noopener');
-}
-
-/**
- * Open a scan_url in neuroglancer (served at <base>/neuroglancer/) as a
- * JupyterLab tab. Neuroglancer is a pure static client: its state lives
- * in the #! URL fragment, so we pre-build one image layer whose source is the
- * session's zarr URL (same-origin — auth cookies flow with the chunk fetches).
- * OME-NGFF multiscales metadata gives it axes, units and per-level scales.
- */
-function openInNeuroglancer(
-  app: JupyterFrontEnd,
-  scanUrl: string,
-  title: string
-): void {
-  const baseUrl = PageConfig.getBaseUrl();
-  const zarrFull = URLExt.join(baseUrl, 'zarr', scanUrl);
-  const state = {
-    layers: [
-      {
-        type: 'image',
-        source: `zarr2://${zarrFull}`,
-        name: title
-      }
-    ],
-    layout: '4panel'
-  };
-  const ngUrl =
-    URLExt.join(baseUrl, 'neuroglancer') +
-    `/#!${encodeURIComponent(JSON.stringify(state))}`;
-
-  const iframe = new IFrame({ sandbox: ['allow-scripts', 'allow-same-origin'] });
-  iframe.url = ngUrl;
-  const widget = new MainAreaWidget({ content: iframe });
-  widget.title.label = `Neuroglancer — ${title}`;
-  widget.title.closable = true;
+  widget.title.icon = hdf5ZarrIcon;
   app.shell.add(widget, 'main');
   app.shell.activateById(widget.id);
 }
@@ -169,13 +101,14 @@ function openInNeuroglancer(
 const plugin: JupyterFrontEndPlugin<void> = {
   id: 'hdf5-zarr-viewer-jupyterlab:plugin',
   description:
-    'Right-click a *_recon.h5 reconstruction to open it in a zarr viewer (served by hdf5-zarr-serve).',
+    'Right-click a *_recon.h5 reconstruction to open the HDF5-Zarr server page ' +
+    '(pick a viewer, adjust settings, or stop serving) — backed by hdf5-zarr-serve.',
   autoStart: true,
   requires: [IFileBrowserFactory],
   activate: (app: JupyterFrontEnd, factory: IFileBrowserFactory) => {
     app.commands.addCommand(COMMAND_ID, {
-      label: 'Volume Explorer',
-      icon: volumeIcon,
+      label: 'HDF5-Zarr',
+      icon: hdf5ZarrIcon,
       isVisible: () => {
         const item = factory.tracker.currentWidget?.selectedItems().next();
         const file = item && !item.done ? item.value : undefined;
@@ -192,75 +125,18 @@ const plugin: JupyterFrontEndPlugin<void> = {
           return;
         }
         try {
-          const scanUrl = await openOnServer(absolutePath(file.path));
-          openInViewer(app, scanUrl, file.name);
+          const handle = await openOnServer(absolutePath(file.path));
+          openManager(app, handle, file.name);
         } catch (err) {
-          console.error('[hdf5-zarr-viewer] Open in Volume Explorer failed:', err);
-          window.alert(`Open in Volume Explorer failed:\n${err}`);
+          console.error('[hdf5-zarr-viewer] Open HDF5-Zarr failed:', err);
+          window.alert(`Open HDF5-Zarr failed:\n${err}`);
         }
       }
     });
 
-    app.commands.addCommand(NEUROGLANCER_COMMAND_ID, {
-      label: 'Neuroglancer',
-      icon: neuroglancerIcon,
-      isVisible: () => {
-        const item = factory.tracker.currentWidget?.selectedItems().next();
-        const file = item && !item.done ? item.value : undefined;
-        return !!file && file.type === 'file' && isViewable(file.name);
-      },
-      execute: async () => {
-        const widget = factory.tracker.currentWidget;
-        if (!widget) {
-          return;
-        }
-        const item = widget.selectedItems().next();
-        const file = item && !item.done ? item.value : undefined;
-        if (!file || !isViewable(file.name)) {
-          return;
-        }
-        try {
-          const scanUrl = await openOnServer(absolutePath(file.path));
-          openInNeuroglancer(app, scanUrl, file.name);
-        } catch (err) {
-          console.error('[hdf5-zarr-viewer] Open in Neuroglancer failed:', err);
-          window.alert(`Open in Neuroglancer failed:\n${err}`);
-        }
-      }
-    });
-
-    app.commands.addCommand(ITK_VTK_COMMAND_ID, {
-      label: 'ITK/VTK Viewer',
-      isVisible: () => {
-        const item = factory.tracker.currentWidget?.selectedItems().next();
-        const file = item && !item.done ? item.value : undefined;
-        return !!file && file.type === 'file' && isViewable(file.name);
-      },
-      execute: async () => {
-        const widget = factory.tracker.currentWidget;
-        if (!widget) {
-          return;
-        }
-        const item = widget.selectedItems().next();
-        const file = item && !item.done ? item.value : undefined;
-        if (!file || !isViewable(file.name)) {
-          return;
-        }
-        try {
-          const scanUrl = await openOnServer(absolutePath(file.path));
-          openInItkVtkViewer(scanUrl);
-        } catch (err) {
-          console.error('[hdf5-zarr-viewer] Open in ITK/VTK Viewer failed:', err);
-          window.alert(`Open in ITK/VTK Viewer failed:\n${err}`);
-        }
-      }
-    });
-
-    // Add to the file-browser right-click menu as an own section at the top:
+    // A single item in the file-browser right-click menu, its own section.
     const selector = '.jp-DirListing-item[data-isdir="false"]';
     app.contextMenu.addItem({ command: COMMAND_ID, selector, rank: 0.1 });
-    app.contextMenu.addItem({ command: NEUROGLANCER_COMMAND_ID, selector, rank: 0.15 });
-    app.contextMenu.addItem({ command: ITK_VTK_COMMAND_ID, selector, rank: 0.17 });
     app.contextMenu.addItem({ type: 'separator', selector, rank: 0.3 });
   }
 };
