@@ -78,15 +78,34 @@ async function openOnServer(absPath: string): Promise<string> {
   return data.handle as string;
 }
 
+// The single reused HDF5-Zarr manager tab. Reused across right-clicks so a
+// second "Open" re-points and re-focuses the existing tab instead of spawning
+// duplicates; cleared when the user closes it.
+let managerWidget: MainAreaWidget<IFrame> | null = null;
+
 /**
- * Open the hdf5-zarr-serve management page (served at <base>/zarr/) as a
- * JupyterLab tab, focused on `handle`'s card via the URL fragment. From there
- * the user picks a viewer, adjusts settings (pixel size, data path, chunk
- * aggregation), or stops serving — all handled by the server page, not here.
+ * Open (or re-focus) the hdf5-zarr-serve management page (served at
+ * <base>/zarr/) as a single JupyterLab tab, focused on `handle`'s card via the
+ * URL fragment. From there the user picks a viewer, adjusts settings, or stops
+ * serving — all handled by the server page, not here.
  */
 function openManager(app: JupyterFrontEnd, handle: string, title: string): void {
   const baseUrl = PageConfig.getBaseUrl();
   const managerUrl = URLExt.join(baseUrl, 'zarr') + `/status#${handle}`;
+
+  if (managerWidget && !managerWidget.isDisposed) {
+    // Re-point the existing tab at the new handle and bring it to front.
+    const iframe = managerWidget.content;
+    iframe.url = managerUrl;
+    try {
+      iframe.node.querySelector('iframe')?.contentWindow?.location.replace(managerUrl);
+    } catch {
+      // cross-origin guard
+    }
+    managerWidget.title.label = `HDF5-Zarr — ${title}`;
+    app.shell.activateById(managerWidget.id);
+    return;
+  }
 
   const iframe = new IFrame({
     sandbox: ['allow-scripts', 'allow-same-origin', 'allow-popups']
@@ -96,6 +115,12 @@ function openManager(app: JupyterFrontEnd, handle: string, title: string): void 
   widget.title.label = `HDF5-Zarr — ${title}`;
   widget.title.closable = true;
   widget.title.icon = hdf5ZarrIcon;
+  widget.disposed.connect(() => {
+    if (managerWidget === widget) {
+      managerWidget = null;
+    }
+  });
+  managerWidget = widget;
   app.shell.add(widget, 'main');
   app.shell.activateById(widget.id);
 }
