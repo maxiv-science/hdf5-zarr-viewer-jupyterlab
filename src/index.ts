@@ -34,10 +34,13 @@ const neuroglancerIcon = new LabIcon({
   svgstr: neuroglancerIconSvgstr
 });
 
-/** Recon master files served lazily by hdf5-zarr-serve (chunk offsets are
- *  resolved on demand from the HDF5 chunk index). */
-function isRecon(item: Contents.IModel): boolean {
-  return item.type === 'file' && item.name.endsWith('_recon.h5');
+/** HDF5 volumes served lazily by hdf5-zarr-serve (chunk offsets are resolved
+ *  on demand from the HDF5 chunk index): recon master files, and the pyramids
+ *  multiscale-snake writes. */
+const HDF5_VOLUME_SUFFIXES = ['_recon.h5', '_multiscale.h5', '_multiscales.h5'];
+
+function isHdf5Volume(item: Contents.IModel): boolean {
+  return item.type === 'file' && HDF5_VOLUME_SUFFIXES.some(suffix => item.name.endsWith(suffix));
 }
 
 /** Zarr stores (directories) on disk, e.g. scan.ome.zarr. */
@@ -203,7 +206,7 @@ const ACTIONS: IAction[] = [
     id: 'hdf5-zarr-viewer:open-manager',
     label: 'HDF5-Zarr',
     icon: hdf5ZarrIcon,
-    applies: (item, servers) => isRecon(item) && servers.has(ZARR_SERVER),
+    applies: (item, servers) => isHdf5Volume(item) && servers.has(ZARR_SERVER),
     run: async (app, item) => {
       // The status page holds the viewer / settings / stop UI for served files.
       const { handle } = await openOnServer(absolutePath(item.path));
@@ -238,7 +241,7 @@ const ACTIONS: IAction[] = [
     label: 'InSegt3D',
     icon: qimIcon,
     applies: (item, servers) =>
-      servers.has(INSEGT3D) && (isZarrStore(item) || (isRecon(item) && servers.has(ZARR_SERVER))),
+      servers.has(INSEGT3D) && (isZarrStore(item) || (isHdf5Volume(item) && servers.has(ZARR_SERVER))),
     run: async (app, item) => {
       // InSegt3D reads stores on disk directly; HDF5 files through hdf5-zarr-serve.
       const src = isZarrStore(item)
@@ -252,7 +255,7 @@ const ACTIONS: IAction[] = [
 const plugin: JupyterFrontEndPlugin<void> = {
   id: 'hdf5-zarr-viewer-jupyterlab:plugin',
   description:
-    'Right-click a *_recon.h5 reconstruction or a .zarr store to open it in the ' +
+    'Right-click a *_recon.h5 / *_multiscale.h5 volume or a .zarr store to open it in the ' +
     'HDF5-Zarr server page, Volume Explorer, Neuroglancer or InSegt3D, whichever are deployed.',
   autoStart: true,
   requires: [IFileBrowserFactory],
