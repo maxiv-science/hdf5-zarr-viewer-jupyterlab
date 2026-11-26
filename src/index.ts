@@ -14,8 +14,7 @@ import qimIconSvgstr from '../style/icons/qim.svg';
 
 /** jupyter-server-proxy entries the right-click items open. An item only shows
  *  when the entries it needs are deployed in this session. */
-const ZARR_SERVER = 'zarr'; // hdf5-zarr-serve
-const FILES_SERVER = 'zarr-files'; // the filesystem from / as static files, with byte ranges
+const ZARR_SERVER = 'zarr'; // hdf5-zarr-serve: serves HDF5 volumes and .zarr stores
 const VOLUME_EXPLORER = 'volume-explorer';
 const NEUROGLANCER = 'neuroglancer';
 const INSEGT3D = 'insegt3d';
@@ -98,9 +97,10 @@ async function errorDetail(resp: Response): Promise<string> {
 }
 
 /**
- * Register an HDF5 file with hdf5-zarr-serve (proxied at <base>/zarr/) by
- * absolute path. Returns its handle, which the status page uses to focus the
- * corresponding card, and the full URL of its OME-Zarr store.
+ * Register an HDF5 file or .zarr store with hdf5-zarr-serve (proxied at
+ * <base>/zarr/) by absolute path. Returns its handle, which the status page
+ * uses to focus the corresponding card, and the full URL of its store. The
+ * server resolves `~` and symlinks, so the URL is the same for every user.
  */
 async function openOnServer(absPath: string): Promise<{ handle: string; storeUrl: string }> {
   const openUrl = URLExt.join(PageConfig.getBaseUrl(), ZARR_SERVER, 'open');
@@ -121,25 +121,14 @@ async function openOnServer(absPath: string): Promise<{ handle: string; storeUrl
   return { handle: data.handle as string, storeUrl: proxyUrl(ZARR_SERVER, data.scan_url as string) };
 }
 
-/** Full URL of a Zarr store on disk, as served by FILES_SERVER. */
-function filesUrl(absPath: string): string {
-  return proxyUrl(FILES_SERVER, absPath.split('/').map(encodeURIComponent).join('/'));
-}
-
-/** Whether the session can serve `item` to a viewer: a .zarr folder through
- *  FILES_SERVER, an HDF5 volume through hdf5-zarr-serve. */
+/** Whether hdf5-zarr-serve can serve `item`: an HDF5 volume or a .zarr store. */
 function servable(item: Contents.IModel, servers: Set<string>): boolean {
-  return (
-    (isZarrStore(item) && servers.has(FILES_SERVER)) ||
-    (isHdf5Volume(item) && servers.has(ZARR_SERVER))
-  );
+  return (isHdf5Volume(item) || isZarrStore(item)) && servers.has(ZARR_SERVER);
 }
 
-/** Full URL of `item`'s OME-Zarr store (see servable); an HDF5 file is opened
- *  on hdf5-zarr-serve first. */
+/** Full URL of `item`'s store, opened on hdf5-zarr-serve. */
 async function storeUrlOf(item: Contents.IModel): Promise<string> {
-  const path = absolutePath(item.path);
-  return isZarrStore(item) ? filesUrl(path) : (await openOnServer(path)).storeUrl;
+  return (await openOnServer(absolutePath(item.path))).storeUrl;
 }
 
 /** Viewer URLs for a full Zarr store URL, in the formats the hdf5-zarr-serve
@@ -222,9 +211,9 @@ const ACTIONS: IAction[] = [
     id: 'hdf5-zarr-viewer:open-manager',
     label: 'HDF5-Zarr',
     icon: hdf5ZarrIcon,
-    applies: (item, servers) => isHdf5Volume(item) && servers.has(ZARR_SERVER),
+    applies: servable,
     run: async (app, item) => {
-      // The status page holds the viewer / settings / stop UI for served files.
+      // The status page holds the viewer / settings / stop UI for served sources.
       const { handle } = await openOnServer(absolutePath(item.path));
       const url = URLExt.join(PageConfig.getBaseUrl(), ZARR_SERVER) + `/status#${handle}`;
       openTab(app, url, `HDF5-Zarr — ${item.name}`, hdf5ZarrIcon, 'hdf5-zarr');

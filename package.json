@@ -1,7 +1,7 @@
 {
   "name": "hdf5-zarr-viewer-jupyterlab",
   "version": "0.3.0",
-  "description": "Right-click a *_recon.h5 or *_multiscale.h5 volume (served by hdf5-zarr-serve) or a .zarr store in JupyterLab to open it in Volume Explorer, Neuroglancer or InSegt3D.",
+  "description": "Right-click a *_recon.h5 or *_multiscale.h5 volume or a .zarr store in JupyterLab to serve it with hdf5-zarr-serve and open it in Volume Explorer, Neuroglancer or InSegt3D.",
   "keywords": [
     "jupyter",
     "jupyterlab",
