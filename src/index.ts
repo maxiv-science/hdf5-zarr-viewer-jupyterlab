@@ -5,23 +5,44 @@ import {
 import { IFrame, MainAreaWidget, Notification } from '@jupyterlab/apputils';
 import { IFileBrowserFactory } from '@jupyterlab/filebrowser';
 import { PageConfig, URLExt } from '@jupyterlab/coreutils';
-import { ServerConnection } from '@jupyterlab/services';
+import { Contents, ServerConnection } from '@jupyterlab/services';
 import { LabIcon } from '@jupyterlab/ui-components';
 
 import hdf5ZarrIconSvgstr from '../style/icons/hdf5-zarr.svg';
+import neuroglancerIconSvgstr from '../style/icons/neuroglancer.svg';
+import qimIconSvgstr from '../style/icons/qim.svg';
 
-const COMMAND_ID = 'hdf5-zarr-viewer:open-manager';
+/** jupyter-server-proxy entries the right-click items open. An item only shows
+ *  when the entries it needs are deployed in this session. */
+const ZARR_SERVER = 'zarr'; // hdf5-zarr-serve
+const FILES_SERVER = 'zarr-files'; // the filesystem from / as static files, with byte ranges
+const VOLUME_EXPLORER = 'volume-explorer';
+const NEUROGLANCER = 'neuroglancer';
+const INSEGT3D = 'insegt3d';
 
-/** Right-click menu icon (style/icons/hdf5-zarr.svg). */
 const hdf5ZarrIcon = new LabIcon({
   name: 'hdf5-zarr-viewer:hdf5-zarr',
   svgstr: hdf5ZarrIconSvgstr
 });
+/** The QIM logo, for QIM's tools: Volume Explorer and InSegt3D. */
+const qimIcon = new LabIcon({
+  name: 'hdf5-zarr-viewer:qim',
+  svgstr: qimIconSvgstr
+});
+const neuroglancerIcon = new LabIcon({
+  name: 'hdf5-zarr-viewer:neuroglancer',
+  svgstr: neuroglancerIconSvgstr
+});
 
-/** Matches recon master files served lazily by hdf5-zarr-serve (chunk
- *  offsets are resolved on demand from the HDF5 chunk index). */
-function isViewable(name: string): boolean {
-  return name.endsWith('_recon.h5');
+/** Recon master files served lazily by hdf5-zarr-serve (chunk offsets are
+ *  resolved on demand from the HDF5 chunk index). */
+function isRecon(item: Contents.IModel): boolean {
+  return item.type === 'file' && item.name.endsWith('_recon.h5');
+}
+
+/** Zarr stores (directories) on disk, e.g. scan.ome.zarr. */
+function isZarrStore(item: Contents.IModel): boolean {
+  return item.type === 'directory' && item.name.endsWith('.zarr');
 }
 
 /**
@@ -32,6 +53,27 @@ function absolutePath(relPath: string): string {
   const serverRoot = PageConfig.getOption('serverRoot') || '';
   const root = serverRoot.replace(/\/$/, '');
   return root ? `${root}/${relPath}` : relPath;
+}
+
+/** Full URL of a path under one of this session's proxy entries. */
+function proxyUrl(server: string, path: string): string {
+  return new URL(URLExt.join(PageConfig.getBaseUrl(), server) + path, window.location.href).href;
+}
+
+/** Names of this session's jupyter-server-proxy entries. */
+async function deployedServers(): Promise<Set<string>> {
+  const settings = ServerConnection.makeSettings();
+  const url = URLExt.join(settings.baseUrl, 'server-proxy', 'servers-info');
+  try {
+    const resp = await ServerConnection.makeRequest(url, {}, settings);
+    if (!resp.ok) {
+      return new Set();
+    }
+    const data = await resp.json();
+    return new Set(((data.server_processes as { name: string }[]) ?? []).map(sp => sp.name));
+  } catch {
+    return new Set();
+  }
 }
 
 /** Extract a readable message from an error response. */
@@ -54,13 +96,11 @@ async function errorDetail(resp: Response): Promise<string> {
 
 /**
  * Register an HDF5 file with hdf5-zarr-serve (proxied at <base>/zarr/) by
- * absolute path. Returns the handle, which the status page uses to focus the
- * corresponding card. All the viewer / settings / stop UI lives on that page
- * (served by hdf5-zarr-serve itself), so this extension is a thin launcher.
+ * absolute path. Returns its handle, which the status page uses to focus the
+ * corresponding card, and the full URL of its OME-Zarr store.
  */
-async function openOnServer(absPath: string): Promise<string> {
-  const baseUrl = PageConfig.getBaseUrl(); // e.g. /user/<name>/  (or / locally)
-  const openUrl = URLExt.join(baseUrl, 'zarr', 'open');
+async function openOnServer(absPath: string): Promise<{ handle: string; storeUrl: string }> {
+  const openUrl = URLExt.join(PageConfig.getBaseUrl(), ZARR_SERVER, 'open');
   const settings = ServerConnection.makeSettings();
   const resp = await ServerConnection.makeRequest(
     openUrl,
@@ -75,95 +115,183 @@ async function openOnServer(absPath: string): Promise<string> {
   for (const w of (data.warnings as string[]) ?? []) {
     Notification.warning(w, { autoClose: 10000 });
   }
-  return data.handle as string;
+  return { handle: data.handle as string, storeUrl: proxyUrl(ZARR_SERVER, data.scan_url as string) };
 }
 
-// The single reused HDF5-Zarr manager tab. Reused across right-clicks so a
-// second "Open" re-points and re-focuses the existing tab instead of spawning
-// duplicates; cleared when the user closes it.
-let managerWidget: MainAreaWidget<IFrame> | null = null;
+/** Full URL of a Zarr store on disk, as served by FILES_SERVER. */
+function filesUrl(absPath: string): string {
+  return proxyUrl(FILES_SERVER, absPath.split('/').map(encodeURIComponent).join('/'));
+}
 
-/**
- * Open (or re-focus) the hdf5-zarr-serve management page (served at
- * <base>/zarr/) as a single JupyterLab tab, focused on `handle`'s card via the
- * URL fragment. From there the user picks a viewer, adjusts settings, or stops
- * serving — all handled by the server page, not here.
- */
-function openManager(app: JupyterFrontEnd, handle: string, title: string): void {
-  const baseUrl = PageConfig.getBaseUrl();
-  const managerUrl = URLExt.join(baseUrl, 'zarr') + `/status#${handle}`;
+/** Viewer URLs for a full Zarr store URL, in the formats the hdf5-zarr-serve
+ *  status page uses for the files it serves. */
+function volumeExplorerUrl(storeUrl: string): string {
+  return proxyUrl(VOLUME_EXPLORER, '/?src=' + encodeURIComponent(storeUrl) + '&scale=last');
+}
 
-  if (managerWidget && !managerWidget.isDisposed) {
-    // Re-point the existing tab at the new handle and bring it to front.
-    const iframe = managerWidget.content;
-    iframe.url = managerUrl;
+function neuroglancerUrl(storeUrl: string, name: string): string {
+  const state = JSON.stringify({
+    layers: [{ type: 'image', source: 'zarr3://' + storeUrl, name }],
+    layout: '4panel'
+  });
+  return proxyUrl(NEUROGLANCER, '/#!' + encodeURIComponent(state));
+}
+
+/** InSegt3D opening `src`, a path on disk or a Zarr store URL. */
+function insegt3dUrl(src: string): string {
+  return proxyUrl(INSEGT3D, '/?src=' + encodeURIComponent(src));
+}
+
+// Tabs that are reused rather than duplicated, by key: the HDF5-Zarr status
+// page, and InSegt3D, which serves a single workspace. Another right-click
+// re-points and re-focuses the tab; closing it drops it from here.
+const reusedTabs = new Map<string, MainAreaWidget<IFrame>>();
+
+/** Open `url` in a JupyterLab tab, reusing the tab for `reuseKey` if given. */
+function openTab(
+  app: JupyterFrontEnd,
+  url: string,
+  title: string,
+  icon: LabIcon,
+  reuseKey?: string
+): void {
+  const existing = reuseKey ? reusedTabs.get(reuseKey) : undefined;
+  if (existing && !existing.isDisposed) {
+    const iframe = existing.content;
+    iframe.url = url;
     try {
-      iframe.node.querySelector('iframe')?.contentWindow?.location.replace(managerUrl);
+      iframe.node.querySelector('iframe')?.contentWindow?.location.replace(url);
     } catch {
       // cross-origin guard
     }
-    managerWidget.title.label = `HDF5-Zarr — ${title}`;
-    app.shell.activateById(managerWidget.id);
+    existing.title.label = title;
+    app.shell.activateById(existing.id);
     return;
   }
 
   const iframe = new IFrame({
-    sandbox: ['allow-scripts', 'allow-same-origin', 'allow-popups']
+    sandbox: ['allow-scripts', 'allow-same-origin', 'allow-popups', 'allow-downloads']
   });
-  iframe.url = managerUrl;
+  iframe.url = url;
   const widget = new MainAreaWidget({ content: iframe });
-  widget.title.label = `HDF5-Zarr — ${title}`;
+  widget.title.label = title;
   widget.title.closable = true;
-  widget.title.icon = hdf5ZarrIcon;
-  widget.disposed.connect(() => {
-    if (managerWidget === widget) {
-      managerWidget = null;
-    }
-  });
-  managerWidget = widget;
+  widget.title.icon = icon;
+  if (reuseKey) {
+    reusedTabs.set(reuseKey, widget);
+    widget.disposed.connect(() => {
+      if (reusedTabs.get(reuseKey) === widget) {
+        reusedTabs.delete(reuseKey);
+      }
+    });
+  }
   app.shell.add(widget, 'main');
   app.shell.activateById(widget.id);
 }
 
+interface IAction {
+  id: string;
+  label: string;
+  icon: LabIcon;
+  /** Whether the action applies to `item`, given the deployed proxy entries. */
+  applies: (item: Contents.IModel, servers: Set<string>) => boolean;
+  run: (app: JupyterFrontEnd, item: Contents.IModel) => Promise<void>;
+}
+
+const ACTIONS: IAction[] = [
+  {
+    id: 'hdf5-zarr-viewer:open-manager',
+    label: 'HDF5-Zarr',
+    icon: hdf5ZarrIcon,
+    applies: (item, servers) => isRecon(item) && servers.has(ZARR_SERVER),
+    run: async (app, item) => {
+      // The status page holds the viewer / settings / stop UI for served files.
+      const { handle } = await openOnServer(absolutePath(item.path));
+      const url = URLExt.join(PageConfig.getBaseUrl(), ZARR_SERVER) + `/status#${handle}`;
+      openTab(app, url, `HDF5-Zarr — ${item.name}`, hdf5ZarrIcon, 'hdf5-zarr');
+    }
+  },
+  {
+    id: 'hdf5-zarr-viewer:open-zarr-volume-explorer',
+    label: 'Volume Explorer',
+    icon: qimIcon,
+    applies: (item, servers) =>
+      isZarrStore(item) && servers.has(FILES_SERVER) && servers.has(VOLUME_EXPLORER),
+    run: async (app, item) => {
+      const url = volumeExplorerUrl(filesUrl(absolutePath(item.path)));
+      openTab(app, url, `Volume Explorer — ${item.name}`, qimIcon);
+    }
+  },
+  {
+    id: 'hdf5-zarr-viewer:open-zarr-neuroglancer',
+    label: 'Neuroglancer',
+    icon: neuroglancerIcon,
+    applies: (item, servers) =>
+      isZarrStore(item) && servers.has(FILES_SERVER) && servers.has(NEUROGLANCER),
+    run: async (app, item) => {
+      const url = neuroglancerUrl(filesUrl(absolutePath(item.path)), item.name);
+      openTab(app, url, `Neuroglancer — ${item.name}`, neuroglancerIcon);
+    }
+  },
+  {
+    id: 'hdf5-zarr-viewer:open-insegt3d',
+    label: 'InSegt3D',
+    icon: qimIcon,
+    applies: (item, servers) =>
+      servers.has(INSEGT3D) && (isZarrStore(item) || (isRecon(item) && servers.has(ZARR_SERVER))),
+    run: async (app, item) => {
+      // InSegt3D reads stores on disk directly; HDF5 files through hdf5-zarr-serve.
+      const src = isZarrStore(item)
+        ? absolutePath(item.path)
+        : (await openOnServer(absolutePath(item.path))).storeUrl;
+      openTab(app, insegt3dUrl(src), `InSegt3D — ${item.name}`, qimIcon, 'insegt3d');
+    }
+  }
+];
+
 const plugin: JupyterFrontEndPlugin<void> = {
   id: 'hdf5-zarr-viewer-jupyterlab:plugin',
   description:
-    'Right-click a *_recon.h5 reconstruction to open the HDF5-Zarr server page ' +
-    '(pick a viewer, adjust settings, or stop serving) — backed by hdf5-zarr-serve.',
+    'Right-click a *_recon.h5 reconstruction or a .zarr store to open it in the ' +
+    'HDF5-Zarr server page, Volume Explorer, Neuroglancer or InSegt3D, whichever are deployed.',
   autoStart: true,
   requires: [IFileBrowserFactory],
   activate: (app: JupyterFrontEnd, factory: IFileBrowserFactory) => {
-    app.commands.addCommand(COMMAND_ID, {
-      label: 'HDF5-Zarr',
-      icon: hdf5ZarrIcon,
-      isVisible: () => {
-        const item = factory.tracker.currentWidget?.selectedItems().next();
-        const file = item && !item.done ? item.value : undefined;
-        return !!file && file.type === 'file' && isViewable(file.name);
-      },
-      execute: async () => {
-        const widget = factory.tracker.currentWidget;
-        if (!widget) {
-          return;
-        }
-        const item = widget.selectedItems().next();
-        const file = item && !item.done ? item.value : undefined;
-        if (!file || !isViewable(file.name)) {
-          return;
-        }
-        try {
-          const handle = await openOnServer(absolutePath(file.path));
-          openManager(app, handle, file.name);
-        } catch (err) {
-          console.error('[hdf5-zarr-viewer] Open HDF5-Zarr failed:', err);
-          window.alert(`Open HDF5-Zarr failed:\n${err}`);
-        }
-      }
+    let servers = new Set<string>();
+    void deployedServers().then(found => {
+      servers = found;
     });
 
-    // A single item in the file-browser right-click menu, its own section.
-    const selector = '.jp-DirListing-item[data-isdir="false"]';
-    app.contextMenu.addItem({ command: COMMAND_ID, selector, rank: 0.1 });
+    const selected = (): Contents.IModel | undefined => {
+      const item = factory.tracker.currentWidget?.selectedItems().next();
+      return item && !item.done ? item.value : undefined;
+    };
+
+    // The actions, in their own section at the top of the file-browser right-click menu.
+    const selector = '.jp-DirListing-item';
+    ACTIONS.forEach((action, i) => {
+      app.commands.addCommand(action.id, {
+        label: action.label,
+        icon: action.icon,
+        isVisible: () => {
+          const item = selected();
+          return !!item && action.applies(item, servers);
+        },
+        execute: async () => {
+          const item = selected();
+          if (!item || !action.applies(item, servers)) {
+            return;
+          }
+          try {
+            await action.run(app, item);
+          } catch (err) {
+            console.error(`[hdf5-zarr-viewer] ${action.label} failed:`, err);
+            window.alert(`${action.label} failed:\n${err}`);
+          }
+        }
+      });
+      app.contextMenu.addItem({ command: action.id, selector, rank: 0.1 + 0.01 * i });
+    });
     app.contextMenu.addItem({ type: 'separator', selector, rank: 0.3 });
   }
 };

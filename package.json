@@ -1,7 +1,7 @@
 {
   "name": "hdf5-zarr-viewer-jupyterlab",
   "version": "0.3.0",
-  "description": "Right-click a *_recon.h5 reconstruction in JupyterLab to open it in a zarr viewer (Volume Explorer, Neuroglancer, or ITK/VTK Viewer), served by hdf5-zarr-serve.",
+  "description": "Right-click a *_recon.h5 reconstruction (served by hdf5-zarr-serve) or a .zarr store in JupyterLab to open it in Volume Explorer, Neuroglancer or InSegt3D.",
   "keywords": [
     "jupyter",
     "jupyterlab",

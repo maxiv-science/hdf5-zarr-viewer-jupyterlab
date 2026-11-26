@@ -2,10 +2,32 @@
 
 This is the **frontend** half of the CT-volume viewing tooling; the server and sidecar generator live in `hdf5-zarr-serve`.
 
-A JupyterLab extension: **right-click a `.zr.parquet` sidecar and select a viewer**. 
+A JupyterLab extension adding actions to the file-browser right-click menu. Each opens a tab:
 
-It registers the sidecar with [hdf5-zarr-serve](https://gitlab.maxiv.lu.se/danwhi/hdf5-zarr-server)
-(running in the same session, proxied at `…/zarr/`) and opens the served OME-Zarr in a viewer.
+| Right-click | Item | Opens | Needs these jupyter-server-proxy entries |
+| --- | --- | --- | --- |
+| `*_recon.h5` | **HDF5-Zarr** | hdf5-zarr-serve's status page for the file, where you pick a viewer | `zarr` |
+| `*_recon.h5` | **InSegt3D** | the file in InSegt3D, through hdf5-zarr-serve | `zarr`, `insegt3d` |
+| `*.zarr` folder | **Volume Explorer** | the OME-Zarr store, as `…/zarr-files/<absolute path>` | `zarr-files`, `volume-explorer` |
+| `*.zarr` folder | **Neuroglancer** | the same | `zarr-files`, `neuroglancer` |
+| `*.zarr` folder | **InSegt3D** | the store in InSegt3D, by its path on disk | `insegt3d` |
+
+An item only shows when the session has the entries it needs (read from jupyter-server-proxy's
+`servers-info`), so the extension can be installed in any image. HDF5 files are registered with
+[hdf5-zarr-serve](https://gitlab.maxiv.lu.se/danwhi/hdf5-zarr-server) via its `/open` first. The HDF5-Zarr
+and InSegt3D tabs are reused, as InSegt3D has a single workspace.
+
+- `zarr`, `volume-explorer`, `neuroglancer`: registered by hdf5-zarr-serve.
+- `insegt3d`: [InSegt3D](https://github.com/qim-center/insegt3d) behind the proxy (`--server_base_path {base_url}insegt3d`,
+  `absolute_url: True`); it opens the volume given as `?src=`.
+- `zarr-files`: the filesystem from `/` as static files with byte-range support (for sharded stores), e.g.
+
+  ```python
+  c.ServerProxy.servers = {"zarr-files": {
+      "command": ["serve", "/", "--listen", "tcp://127.0.0.1:{port}", "--no-port-switching"],
+      "launcher_entry": {"enabled": False},
+  }}
+  ```
 
 ## Install
 
@@ -24,4 +46,4 @@ jupyter labextension list
 
 ## Requirements
 
-The **hdf5-zarr-serve** zarr server proxied at `…/zarr/` (its `zarr` server-proxy entry) and a viewer (such as [**volume-explorer**](https://github.com/qim-center/volume-explorer) app (proxied at `…/volume-explorer/`).
+JupyterLab 4 with jupyter-server-proxy, and the entries in the table above for the items you want.
