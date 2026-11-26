@@ -6,10 +6,10 @@ A JupyterLab extension adding actions to the file-browser right-click menu. Each
 
 | Right-click | Item | Opens | Needs these jupyter-server-proxy entries |
 | --- | --- | --- | --- |
-| `*_recon.h5`, `*_multiscale.h5` | **HDF5-Zarr** | hdf5-zarr-serve's status page for the file, where you pick a viewer | `zarr` |
+| `*_recon.h5`, `*_multiscale.h5` | **HDF5-Zarr** | hdf5-zarr-serve's status page for the file (settings, stop serving) | `zarr` |
+| `*_recon.h5`, `*_multiscale.h5` | **Volume Explorer** / **Neuroglancer** | the file, served by hdf5-zarr-serve | `zarr`, the viewer |
 | `*_recon.h5`, `*_multiscale.h5` | **InSegt3D** | the file in InSegt3D, through hdf5-zarr-serve | `zarr`, `insegt3d` |
-| `*.zarr` folder | **Volume Explorer** | the OME-Zarr store, as `…/zarr-files/<absolute path>` | `zarr-files`, `volume-explorer` |
-| `*.zarr` folder | **Neuroglancer** | the same | `zarr-files`, `neuroglancer` |
+| `*.zarr` folder | **Volume Explorer** / **Neuroglancer** | the OME-Zarr store, as `…/zarr-files/<absolute path>` | `zarr-files`, the viewer |
 | `*.zarr` folder | **InSegt3D** | the store in InSegt3D, by its path on disk | `insegt3d` |
 
 An item only shows when the session has the entries it needs (read from jupyter-server-proxy's

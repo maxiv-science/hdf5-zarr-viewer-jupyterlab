@@ -126,6 +126,22 @@ function filesUrl(absPath: string): string {
   return proxyUrl(FILES_SERVER, absPath.split('/').map(encodeURIComponent).join('/'));
 }
 
+/** Whether the session can serve `item` to a viewer: a .zarr folder through
+ *  FILES_SERVER, an HDF5 volume through hdf5-zarr-serve. */
+function servable(item: Contents.IModel, servers: Set<string>): boolean {
+  return (
+    (isZarrStore(item) && servers.has(FILES_SERVER)) ||
+    (isHdf5Volume(item) && servers.has(ZARR_SERVER))
+  );
+}
+
+/** Full URL of `item`'s OME-Zarr store (see servable); an HDF5 file is opened
+ *  on hdf5-zarr-serve first. */
+async function storeUrlOf(item: Contents.IModel): Promise<string> {
+  const path = absolutePath(item.path);
+  return isZarrStore(item) ? filesUrl(path) : (await openOnServer(path)).storeUrl;
+}
+
 /** Viewer URLs for a full Zarr store URL, in the formats the hdf5-zarr-serve
  *  status page uses for the files it serves. */
 function volumeExplorerUrl(storeUrl: string): string {
@@ -215,24 +231,22 @@ const ACTIONS: IAction[] = [
     }
   },
   {
-    id: 'hdf5-zarr-viewer:open-zarr-volume-explorer',
+    id: 'hdf5-zarr-viewer:open-volume-explorer',
     label: 'Volume Explorer',
     icon: qimIcon,
-    applies: (item, servers) =>
-      isZarrStore(item) && servers.has(FILES_SERVER) && servers.has(VOLUME_EXPLORER),
+    applies: (item, servers) => servable(item, servers) && servers.has(VOLUME_EXPLORER),
     run: async (app, item) => {
-      const url = volumeExplorerUrl(filesUrl(absolutePath(item.path)));
+      const url = volumeExplorerUrl(await storeUrlOf(item));
       openTab(app, url, `Volume Explorer — ${item.name}`, qimIcon);
     }
   },
   {
-    id: 'hdf5-zarr-viewer:open-zarr-neuroglancer',
+    id: 'hdf5-zarr-viewer:open-neuroglancer',
     label: 'Neuroglancer',
     icon: neuroglancerIcon,
-    applies: (item, servers) =>
-      isZarrStore(item) && servers.has(FILES_SERVER) && servers.has(NEUROGLANCER),
+    applies: (item, servers) => servable(item, servers) && servers.has(NEUROGLANCER),
     run: async (app, item) => {
-      const url = neuroglancerUrl(filesUrl(absolutePath(item.path)), item.name);
+      const url = neuroglancerUrl(await storeUrlOf(item), item.name);
       openTab(app, url, `Neuroglancer — ${item.name}`, neuroglancerIcon);
     }
   },
